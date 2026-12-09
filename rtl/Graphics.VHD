@@ -45,6 +45,8 @@ architecture SYN of Graphics is
   alias clk               : std_logic is video_i.clk;
 
   signal from_video_ctl   : from_VIDEO_CTL_t;
+  signal from_video_ctl_spr : from_VIDEO_CTL_t;
+  signal video_y_raw      : std_logic_vector(10 downto 0);
   signal bitmap_ctl_o_s   : from_BITMAP_CTL_a(1 to PACE_VIDEO_NUM_BITMAPS);
   signal tilemap_ctl_o_s  : from_TILEMAP_CTL_a(1 to PACE_VIDEO_NUM_TILEMAPS);
   signal sprite_ctl_o_s   : from_SPRITE_CTL_t;
@@ -65,7 +67,7 @@ begin
   video_o.hblank <= video_o_s.hblank;
   video_o.vblank <= video_o_s.vblank;
 
-  graphics_o.y <= from_video_ctl.y;
+  graphics_o.y <= video_y_raw;
   -- should this be the 'real' vblank or the 'active' vblank?
   -- - use the real for now
   graphics_o.hblank <= video_o_s.hblank;
@@ -84,6 +86,9 @@ begin
       -- video data signals (in)
       rgb_i           => rgb_data,
       topbottom_mask  => graphics_i.bit16(3)(0),
+      flip            => graphics_i.bit16(3)(1),
+      y_raw           => video_y_raw,
+      video_ctl_spr_o => from_video_ctl_spr,
 
       -- video control signals (out)
       video_ctl_o     => from_video_ctl,
@@ -251,7 +256,7 @@ begin
         reg_i         => sprite_reg_i,
 
         -- video control signals
-        video_ctl     => from_video_ctl,
+        video_ctl     => from_video_ctl_spr,
 
         graphics_i    => graphics_i,
 

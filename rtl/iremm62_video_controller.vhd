@@ -18,6 +18,9 @@ entity iremm62_video_controller is
     -- video input data
     rgb_i         : in RGB_t;
     topbottom_mask: in std_logic;
+    flip          : in std_logic;
+    y_raw         : out std_logic_vector(10 downto 0);
+    video_ctl_spr_o : out from_VIDEO_CTL_t;
 
     -- control signals (out)
     video_ctl_o   : out from_VIDEO_CTL_t;
@@ -44,6 +47,22 @@ architecture SYN of iremm62_video_controller is
   signal hblank1                : std_logic; -- normal hblank
   signal hblank2                : std_logic; -- shifted hblank for some games
   signal vblank                 : std_logic;
+
+  -- screen flip: the picture is turned over in both axes. Vertically the
+  -- line counter given to the tilemaps and sprites runs backwards;
+  -- horizontally each line goes through a line buffer and is read out
+  -- backwards one line later (so the lines are rendered one line ahead).
+  type line_buf_t is array (0 to 1023) of std_logic_vector(29 downto 0);
+  signal line_buf               : line_buf_t;
+  signal lb_bank                : std_logic := '0';
+  signal lb_wa, lb_ra           : unsigned(9 downto 0);
+  signal lb_q                   : std_logic_vector(29 downto 0);
+  signal hpos                   : unsigned(8 downto 0);
+  signal hmirror                : unsigned(8 downto 0);
+  signal hblank_r               : std_logic;
+  signal flip_l                 : std_logic := '0';
+  signal vflip                  : unsigned(8 downto 0);
+  signal rgb_sel                : RGB_t;
 begin
 
   -------------------
@@ -131,7 +150,7 @@ begin
         video_o.rgb <= RGB_BLACK;
         --video_o.rgb <= RGB_RED;
       else
-        video_o.rgb <= rgb_i;
+        video_o.rgb <= rgb_sel;
       end if;
 
         video_o.hsync <= hsync;
@@ -143,9 +162,50 @@ begin
   end process;
 
   hblank <= hblank2 when hwsel = HW_KIDNIKI else hblank1;
+
+  -- position in the line (0 at hcnt 080) and its mirror about the visible part
+  hpos    <= resize(hcnt - 16#80#, 9);
+  hmirror <= to_unsigned(16#08D#, 9) - hpos - 1 when hwsel = HW_KIDNIKI else
+             to_unsigned(16#07F#, 9) - hpos - 1 when hires = '1' else
+             to_unsigned(16#1FF#, 9) - hpos - 1;
+  lb_wa <= lb_bank & hpos;
+  lb_ra <= (not lb_bank) & hmirror;
+
+  process (clk, clk_ena)
+  begin
+    if rising_edge(clk) and clk_ena = '1' then
+      line_buf(to_integer(lb_wa)) <= rgb_i.r & rgb_i.g & rgb_i.b;
+      lb_q <= line_buf(to_integer(lb_ra));
+      -- swap the halves at the end of each visible line
+      hblank_r <= hblank;
+      if hblank_r = '0' and hblank = '1' then
+        lb_bank <= not lb_bank;
+      end if;
+      -- take a new flip setting only between frames
+      if vcnt = '0'&x"F0" then
+        flip_l <= flip;
+      end if;
+    end if;
+  end process;
+
+  rgb_sel <= (r => lb_q(29 downto 20), g => lb_q(19 downto 10), b => lb_q(9 downto 0)) when flip_l = '1' else rgb_i;
+
+  -- rendered line: visible lines are 100-1FF; one line ahead when flipped
+  vflip <= to_unsigned(16#0FE#, 9) - vcnt;
   video_ctl_o.stb <= '1';
   video_ctl_o.x <= '0'&std_logic_vector(hcnt);
-  video_ctl_o.y <= "00"&std_logic_vector(vcnt);
+  video_ctl_o.y <= "00"&std_logic_vector(vflip) when flip_l = '1' else "00"&std_logic_vector(vcnt);
+  y_raw <= "00"&std_logic_vector(vcnt);
+  -- sprites are worked out a line ahead into their line buffer, so when the
+  -- lines run backwards they are given the line two above
+  video_ctl_spr_o.stb <= '1';
+  video_ctl_spr_o.x <= '0'&std_logic_vector(hcnt);
+  video_ctl_spr_o.y <= "00"&std_logic_vector(vflip - 2) when flip_l = '1' else "00"&std_logic_vector(vcnt);
+  video_ctl_spr_o.hblank <= hblank;
+  video_ctl_spr_o.vblank <= vblank;
+  video_ctl_spr_o.clk <= clk;
+  video_ctl_spr_o.clk_ena <= clk_ena;
+  video_ctl_spr_o.video_h_offset <= 0;
   -- blank signal goes to tilemap/spritectl
   video_ctl_o.hblank <= hblank;
   video_ctl_o.vblank <= vblank;
