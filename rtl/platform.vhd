@@ -445,6 +445,7 @@ begin
     signal m62_vscroll  : std_logic_vector(15 downto 0);
     signal m62_vscroll2 : std_logic_vector(15 downto 0);
     signal m62_topbottom_mask: std_logic;
+    signal m62_flip     : std_logic;
     signal scrollram_d_o  : std_logic_vector(15 downto 0);
     signal scrollram_wr   : std_logic;
   begin
@@ -481,8 +482,13 @@ begin
         m62_vscroll <= (others => '0');
         m62_vscroll2 <= (others => '0');
         m62_topbottom_mask <= '0';
+        m62_flip <= '0';
         spelunk2_palbank <= "00";
       elsif rising_edge(clk_sys) then
+        -- screen flip register: port 01 bit 0 (bits 1-2 are the coin counters)
+        if cpu_clk_en = '1' and cpu_io_wr = '1' and cpu_a(7 downto 0) = x"01" then
+          m62_flip <= cpu_d_o(0);
+        end if;
         if hwsel = HW_LOTLOT then
           m62_hscroll <= std_logic_vector(to_signed(-64, m62_hscroll'length));
           m62_vscroll <= std_logic_vector(to_unsigned(32, m62_vscroll'length));
@@ -561,6 +567,8 @@ begin
     graphics_o.bit16(1) <= m62_vscroll;
     graphics_o.bit16(2) <= m62_vscroll2;
     graphics_o.bit16(3)(0) <= m62_topbottom_mask;
+    -- the Flip Screen DIP (DSW2 bit 0, active low) inverts the flip in hardware
+    graphics_o.bit16(3)(1) <= m62_flip xor not inputs_i(4).d(0);
   end block BLK_SCROLL;
 
 
